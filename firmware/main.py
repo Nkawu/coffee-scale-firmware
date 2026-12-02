@@ -26,8 +26,8 @@ _SSD1306_WIDTH  = const(128)
 _SSD1306_HEIGHT = const(32)
 _HX711_DOUT = const(14)
 _HX711_SCK  = const(13)
-_CALIBRATION_FACTOR = 1959.57 # scale calibration factor
-_DEBUG = True
+_CALIBRATION_FACTOR = 1963.525 # scale calibration factor
+_DEBUG = False
 
 # check if the device woke from a deep sleep
 if machine.reset_cause() == machine.DEEPSLEEP_RESET:
