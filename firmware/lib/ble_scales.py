@@ -55,6 +55,12 @@ class BLEScales:
         )
         # Do not offer an empty/stale weight before the first valid measurement.
 
+    @property
+    def connected(self):
+        """A usable client link, excluding disconnects still awaiting their IRQ."""
+        return (not self._closed and self.weight_available and not self.needs_restart
+                and any(handle not in self._disconnecting for handle in tuple(self._connections)))
+
     def _irq(self, event, data):
         if self._closed or event not in (_IRQ_CENTRAL_CONNECT, _IRQ_CENTRAL_DISCONNECT):
             return

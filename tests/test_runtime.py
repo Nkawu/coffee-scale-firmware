@@ -16,7 +16,7 @@ class RuntimeTests(unittest.TestCase):
         self.app.machine.deepsleep = Mock()
         self.app.esp32 = Mock()
         self.app.screen = Mock()
-        self.app.SSD1306_I2C = Mock(return_value=self.app.screen)
+        self.app.DisplayI2C = Mock(return_value=self.app.screen)
         self.app.i2c = Mock()
         self.app.machine.I2C = Mock(return_value=self.app.i2c)
         self.app.vsense = Mock()
@@ -49,6 +49,8 @@ class RuntimeTests(unittest.TestCase):
             setattr(self.app, name, object())
         self.app.filtered_weight = 18
         self.app.bat_percent = 57
+        self.app.battery_estimator = self.env.battery.BatteryEstimator()
+        self.app.stability = self.env.oled_status.StabilityTracker(self.env.clock.ticks_diff)
         self.app._battery_valid = True
         self.app._last_battery_attempt = None
         self.app._last_display_attempt = 0
@@ -111,6 +113,18 @@ class RuntimeTests(unittest.TestCase):
         self.app.display_weight()
         self.app.screen.show.assert_called_once_with()
 
+    def test_weight_graphics_are_centered_on_the_taller_display(self):
+        self.app._DISPLAY_HEIGHT = 64
+        self.app.display_weight()
+        self.app.show_digit.assert_called()
+        self.assertTrue(all(args[3] == 17 for args, kwargs in self.app.show_digit.call_args_list))
+
+    def test_sensor_error_is_centered_on_the_taller_display(self):
+        self.app._DISPLAY_HEIGHT = 64
+        self.app._weight_valid = False
+        self.app.display_weight()
+        self.app.screen.text.assert_called_once_with('SENSOR ERROR', 0, 28)
+
     def test_large_readings_use_complete_text_instead_of_clipping_digits_or_sign(self):
         for weight in (10000, -10000, 21474836.45, -21474836.45):
             with self.subTest(weight=weight):
@@ -119,7 +133,7 @@ class RuntimeTests(unittest.TestCase):
                 self.app.filtered_weight = weight
                 self.app.display_weight()
                 label = '{:.2f} g'.format(weight)
-                self.app.screen.text.assert_called_once_with(label, 0, 12)
+                self.app.screen.text.assert_called_once_with(label, 0, 28)
                 self.assertLessEqual(len(label) * 8, 128)
                 self.app.show_digit.assert_not_called()
                 self.app.screen.show.assert_called_once_with()
@@ -156,18 +170,80 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.app._display_ready)
         self.env.advance(4999)
         self.assertFalse(self.app.update_display())
-        self.app.SSD1306_I2C.assert_not_called()
+        self.app.DisplayI2C.assert_not_called()
         replacement = Mock()
-        self.app.SSD1306_I2C.return_value = replacement
+        self.app.DisplayI2C.return_value = replacement
         self.env.advance(1)
-        self.assertTrue(self.app.update_display())
+        self.assertFalse(self.app.update_display())
         self.assertTrue(self.app._display_ready)
         self.assertIs(self.app.screen, replacement)
+        self.env.advance(2000)
+        self.assertTrue(self.app.update_display())
+
+    def test_logo_hold_is_two_seconds_and_does_not_block_sensor_battery_or_ble(self):
+        self.app._logo_started_ms = 0
+        self.assertFalse(self.app.update_display())
+        self.app.screen.fill.assert_not_called()
+        self.assertTrue(self.app.update_weight())
+        self.assertTrue(self.app.update_battery())
+        self.assertTrue(self.app.update_ble(fresh_weight=True))
+        self.env.clock.now = 1999
+        self.assertFalse(self.app.update_display())
+        self.env.clock.now = 2000
+        self.assertTrue(self.app.update_display())
+        self.assertIsNone(self.app._logo_started_ms)
+        self.env.clock.now += self.env.clock.PERIOD // 2
+        self.app._last_display_update = None
+        self.assertTrue(self.app.update_display())
+
+    def test_logo_hold_handles_tick_wraparound_and_sleep_has_priority(self):
+        self.app._logo_started_ms = self.env.clock.PERIOD - 500
+        self.env.clock.now = self.env.clock.PERIOD - 1
+        self.assertFalse(self.app.update_display())
+        self.env.clock.now = self.env.clock.PERIOD + 1499
+        self.assertFalse(self.app.update_display())
+        self.env.clock.now += 1
+        self.app._sleep_requested = True
+        self.assertFalse(self.app.update_display())
+        self.app._sleep_requested = False
+        self.assertTrue(self.app.update_display())
+
+    def test_status_rows_show_measured_battery_and_actual_link_state(self):
+        self.assertTrue(self.app.update_battery())
+        self.app.scales.connected = False
+        with patch.object(self.app, 'draw_status_rows') as draw:
+            self.app.display_weight()
+            args = draw.call_args.args
+            self.assertEqual(args[:3], (self.app.screen, 'BLE...', 79))
+            self.assertAlmostEqual(args[3], 3963, delta=0.1)
+            self.app.scales.connected = True
+            self.app.display_weight()
+            self.assertEqual(draw.call_args.args[1], 'BLE OK')
+            self.env.clock.now += 120000
+            self.app.display_weight()
+            self.assertIsNone(draw.call_args.args[2])
+            self.assertIsNone(draw.call_args.args[3])
+
+    def test_stability_uses_raw_measurements_and_resets_after_tare_or_fault(self):
+        for now in range(0, 1001, 200):
+            self.env.clock.now = now
+            self.assertTrue(self.app.update_weight())
+        self.assertTrue(self.app.stability.is_stable(1000))
+        self.app._tare_requested = True
+        self.assertFalse(self.app.process_requests())
+        self.assertFalse(self.app.stability.is_stable(1000))
+        for now in range(1200, 2201, 200):
+            self.env.clock.now = now
+            self.app.update_weight()
+        self.assertTrue(self.app.stability.is_stable(2200))
+        with redirect_stdout(io.StringIO()):
+            self.app.load_cell_failed(OSError('unavailable'))
+        self.assertFalse(self.app.stability.is_stable(2200))
 
     def test_missing_display_can_fail_reinitialization_without_stopping_the_loop(self):
         self.app._display_ready = False
         self.app._last_display_attempt = None
-        self.app.SSD1306_I2C.side_effect = OSError('no OLED')
+        self.app.DisplayI2C.side_effect = OSError('no OLED')
         with redirect_stdout(io.StringIO()):
             self.assertFalse(self.app.update_display())
         self.assertFalse(self.app._display_ready)
@@ -184,17 +260,17 @@ class RuntimeTests(unittest.TestCase):
     def test_battery_refreshes_after_thirty_seconds(self):
         self.assertTrue(self.app.update_battery())
         self.assertTrue(self.app.update_ble())
-        self.assertEqual(self.app.bat_percent, 91)
+        self.assertEqual(self.app.bat_percent, 79)
         self.assertEqual(self.app.vsense_switch.writes, [1, 0])
-        self.assertEqual(self.app.vsense.read.call_count, 10)
+        self.assertEqual(self.app.vsense.read.call_count, 17)
         self.env.clock.now += 29999
         self.assertFalse(self.app.update_battery())
         self.app.vsense.read.return_value = 1900
         self.env.clock.now += 1
         self.assertTrue(self.app.update_battery())
         self.assertTrue(self.app.update_ble())
-        self.assertEqual(self.app.bat_percent, 4)
-        self.assertEqual(self.app.vsense.read.call_count, 20)
+        self.assertEqual(self.app.bat_percent, 1)
+        self.assertEqual(self.app.vsense.read.call_count, 34)
         self.assertEqual(self.app.scales.set_battery_level.call_count, 2)
         self.assertEqual(self.app.vsense_switch.level, 0)
 
@@ -213,6 +289,23 @@ class RuntimeTests(unittest.TestCase):
         self.app.scales.set_battery_level.assert_not_called()
         self.assertFalse(self.app.update_battery())
 
+    def test_disconnected_battery_divider_is_not_published_as_empty(self):
+        self.app.vsense.read.return_value = 0
+        self.app._battery_valid = False
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(self.app.update_battery())
+        self.assertFalse(self.app._battery_valid)
+        self.assertEqual(self.app.bat_percent, 57)
+        self.assertEqual(self.app.vsense_switch.level, 0)
+
+    def test_battery_sampling_discards_the_first_conversion_and_outliers(self):
+        self.app.vsense.read.side_effect = [100, 0, 4095] + [2300] * 14
+        self.assertTrue(self.app.update_battery())
+        self.assertEqual(self.app.bat_percent, 79)
+        self.assertEqual(self.app.vsense.read.call_count, 17)
+        self.assertAlmostEqual(self.app.battery_estimator.voltage_mv, 3963, delta=0.1)
+        self.assertEqual(self.app.vsense_switch.level, 0)
+
     def test_battery_adc_can_recover_after_constructor_failure(self):
         self.app.vsense = None
         adc = Mock()
@@ -222,7 +315,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertFalse(self.app.update_battery())
         self.env.clock.now += 30000
         self.assertTrue(self.app.update_battery())
-        self.assertEqual(self.app.bat_percent, 91)
+        self.assertEqual(self.app.bat_percent, 79)
         adc.atten.assert_called_once_with(3)
 
     def test_sleep_during_battery_settling_turns_sensing_off_without_reading(self):
@@ -238,12 +331,27 @@ class RuntimeTests(unittest.TestCase):
         self.app.vsense.read.assert_not_called()
         self.app.scales.set_battery_level.assert_not_called()
 
+    def test_sleep_during_battery_samples_cancels_and_keeps_the_previous_estimate(self):
+        sleep_ms = self.env.clock.sleep_ms
+
+        def request_sleep(duration):
+            sleep_ms(duration)
+            if duration == 1:
+                self.app.sleep_callback(None)
+
+        with patch.object(self.app.time, 'sleep_ms', side_effect=request_sleep):
+            self.assertFalse(self.app.update_battery())
+        self.assertEqual(self.app.vsense.read.call_count, 2)
+        self.assertEqual(self.app.vsense_switch.level, 0)
+        self.assertEqual(self.app.bat_percent, 57)
+        self.assertIsNone(self.app.battery_estimator.voltage_mv)
+
     def test_battery_publication_error_does_not_lose_the_valid_adc_reading(self):
         self.app.scales.set_battery_level.side_effect = OSError('BLE unavailable')
         self.assertTrue(self.app.update_battery())
         with redirect_stdout(io.StringIO()):
             self.assertFalse(self.app.update_ble())
-        self.assertEqual(self.app.bat_percent, 91)
+        self.assertEqual(self.app.bat_percent, 79)
         self.assertTrue(self.app._battery_valid)
         self.assertEqual(self.app.vsense_switch.level, 0)
 
@@ -358,7 +466,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(self.app.update_weight())
         self.assertFalse(self.app._weight_in_range)
         self.app.display_weight()
-        self.app.screen.text.assert_called_once_with('OUT OF RANGE', 0, 12)
+        self.app.screen.text.assert_called_once_with('OUT OF RANGE', 0, 28)
         self.assertFalse(self.app.update_ble(fresh_weight=True))
         self.app.scales.invalidate_weight.assert_called_once_with()
         self.app.scales.set_weight.assert_not_called()

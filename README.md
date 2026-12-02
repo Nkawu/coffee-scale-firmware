@@ -92,17 +92,38 @@ interpreter soft-restart limitation.
 
 ## Display, battery, and shutdown
 
+The installed replacement is a **GME64128-11**, which the
+[manufacturer identifies as SH1107, native 64 × 128, four-pin I2C](https://goldenmorninglcd.com/oled-display-module/0.96-inch-64x128-sh1107-gme64128-11/).
+It is mounted sideways for a **128 × 64 landscape** display. The firmware now
+selects `lib/sh1107.py`; screen size alone does not identify the controller.
+The existing weight graphics and logo are centered vertically in the taller
+screen. Calibration and the BLE protocol are unchanged.
+
+Display settings are near the top of `firmware/main.py`: `_DISPLAY_DRIVER =
+'sh1107'`, width `128`, height `64`, address `0x3C`, rotation `0`. Set
+`_DISPLAY_ROTATION` to `180` if the installed panel is upside down. Wiring remains
+SDA GPIO23, SCL GPIO22, GND and 3.3 V; follow the replacement board's printed pin
+labels rather than assuming the connector order matches the old display.
+To return to the former SSD1306 screen, select `'ssd1306'` and height `32`; retain
+`lib/ssd1306.py`. Back up device files before uploading the selected driver and
+`main.py` (last). See the OLED follow-up in
+[device validation](docs/device-validation.md) for deployment and visual checks.
+
 - The main loop owns hardware operations; there is no display thread. Normal
   display frames are scheduled at intervals of at least 100 ms, subject to sensor
-  and I2C latency. Startup/recovery also renders the existing logo.
+  and I2C latency. Startup/recovery renders a stylized coffee bean and
+  `COFFEE SCALE` for at least two seconds. The hold is timed in the main loop;
+  weighing, battery updates, BLE and sleep handling continue without a blocking
+  two-second delay.
 - An unavailable OLED or I2C bus does not prevent weighing. Failed display
   updates are logged and reinitialization is attempted after a five-second
   backoff. Weight rounding and the OLED address `0x3C` are preserved. Normal
   readings retain the large font; values too wide for it use complete small text
   so leading digits and the minus sign are not clipped.
 - Battery sampling runs on the first available loop and then every 30 seconds.
-  It retains the existing 10 ms settling delay, ten ADC samples, and conversion
-  formula. Sensing is disabled in cleanup even when a read fails or sleep is
+  After a 10 ms settling delay it discards the first conversion, takes 16 samples
+  spaced 1 ms apart, and averages after discarding the two highest and two lowest.
+  Sensing is disabled in cleanup even when a read fails or sleep is
   requested. A failed read preserves the last good percentage; an unmeasured
   battery does not produce a false low-battery warning.
 - Shutdown stops further updates and disables button callbacks. Battery sensing,
@@ -114,6 +135,115 @@ interpreter soft-restart limitation.
   configuration error propagates instead of entering indefinite sleep without a
   configured wake source. Physical sleep current and wake reliability still need
   verification on the scale.
+
+### OLED status layout
+
+The approved 128 x 64 layout is now implemented in source:
+
+![OLED status example](docs/images/oled-status-example.png)
+
+- Top row: `BLE OK` for a usable connected client, `BLE...` while waiting for
+  a client with valid weight available, and `BLE --` when unavailable. A five-bar
+  battery gauge and approximate whole-number percentage fill the right side.
+- Centre: the existing large weight digits. Sensor/range errors and complete
+  small-text fallback for large values retain their existing behavior.
+- Bottom row: `STABLE` after at least one second of raw readings within a
+  0.10 g band, otherwise `MOVING`; unavailable readings show `--`. Gaps longer
+  than 500 ms, tare, sensor recovery/failure and invalid weights reset stability.
+  This is an indication of short-term steadiness, not calibrated accuracy.
+  Filtered cell voltage appears on the right.
+- Battery values appear as unknown before a valid measurement and after
+  120 seconds without a successful refresh. The last good estimate remains in
+  RAM; the existing BLE battery byte format and retention policy are unchanged.
+- The former 128 x 32 profile keeps its compact weighing layout and low-battery
+  icon. It does not attempt to draw the new status rows.
+
+The startup screen replaces the old geometric logo:
+
+![Coffee bean startup logo](docs/images/oled-startup.png)
+
+These images are native 128 x 64 renders from the implemented graphics; runtime
+values are illustrative. Status/logo changes and the battery estimator were
+uploaded and hash-verified on 2026-12-02 after fresh filesystem backups. The
+operator subsequently requested bolder `COFFEE SCALE` lettering; that version
+is also installed. Calibration factor 1957.728, boot settings and the installed
+interpreter are preserved. See [device validation](docs/device-validation.md)
+for startup checks and remaining visual/browser/meter checks.
+
+### Battery estimate and calibration
+
+The installed cell is a **Samsung ICR18650-26J**; the operator reports about
+2600 mAh during a recharge cycle. Samsung's
+[cell specification](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/ICR18650_2D00_26J_2D00_Samsung.pdf)
+gives a 4.2 V charging voltage and 2550 mAh minimum discharge capacity at 520 mA
+to 2.75 V. A charger-side capacity reading does not establish remaining usable
+capacity in the scale.
+
+The battery follow-up uses `lib/battery.py` to separate ADC-to-cell-voltage
+conversion from voltage-to-estimated-percentage interpolation. The fallback
+polynomial comes from Daniel deBeer's public-domain
+[EzSBC battery example](https://github.com/EzSBC/ESP32_Feather/blob/main/ESP32_Feather_Vbat_Test.ino),
+including the board's 2:1 divider. GPIO2 enables sensing, GPIO35 measures it, and
+GPIO2 is switched off afterward, as described in the
+[EzSBC power-sensing notes](https://news.ezsbc.com/esp32-in-feather-format/).
+The fallback is an approximate correction, not calibration of this individual
+ESP32. It targets the installed MicroPython 1.13 `ADC.read()` API.
+
+The operator supplied the text and graph from the
+[EzSBC forum battery-measurement report](https://forum.ezsbc.com/viewtopic.php?p=11180&hilit=feather#p11180).
+At a meter reading of 3.72 V, its four boards reported 3.87, 3.66, 3.61 and
+3.58 V using an approximate linear conversion. The long-term comparison showed
+similar discharge trends with an offset and occasional large downward spikes.
+This supports per-board calibration and robust sampling; it does not establish
+the offset or error curve of this scale's ESP32. Neither the forum formula nor
+the vendor polynomial is a substitute for that calibration.
+
+The report's labels for the formula need care: the ESP32's nominal 1.1 V is its
+ADC reference, while attenuation is configured in dB. Its 3.3 multiplier is part
+of an assumed ADC conversion scale, not a measured or nominal battery voltage.
+This firmware explicitly uses `ADC.ATTN_11DB` with the MicroPython 1.13 default
+12-bit readings. Match the ADC configuration when taking calibration samples;
+do not copy Arduino default assumptions. See
+[MicroPython's ESP32 ADC reference](https://docs.micropython.org/en/v1.13/esp32/quickref.html#adc-analog-to-digital-conversion)
+and [Espressif's ADC calibration notes](https://docs.espressif.com/projects/esp-idf/en/v4.2/esp32/api-reference/peripherals/adc.html#adc-calibration).
+
+`_BATTERY_CALIBRATION` accepts two or more increasing `(raw ADC, measured cell
+millivolts)` pairs; use simultaneous ADC and multimeter measurements at multiple
+normal cell voltages. These replace the generic polynomial. Interpolation uses
+the nearest end segment outside the measured anchors. `_BATTERY_CURVE_MV`
+separately accepts increasing `(cell millivolts, percentage)` pairs spanning
+0 to 100 percent. Until characterized on this scale, it retains the former
+provisional voltage/percentage anchors. A 3.3 V indication of 0% reserves charge
+for reliable scale operation; it is not the Samsung cell's 2.75 V discharge
+limit and does not implement battery protection or automatic shutdown.
+
+One simultaneous meter/ADC pair checks error at that particular voltage. Two
+well-separated measured pairs can correct both slope and offset; additional
+pairs help with nonlinearity. Take readings close together in time under stable
+conditions. Prefer calibration on battery power, and check charging separately.
+Keep measurements within normal use: the indicated reserve is not a reason to
+discharge the cell to its datasheet limit. Do not copy an offset measured on
+another ESP32, or assume a generic correction is more accurate on this board
+before comparing it with the meter.
+
+Updates smooth voltage with a 0.25 exponential factor and suppress one-point
+percentage jitter. A reading at or below 3.5 V bypasses smoothing to avoid
+delaying the low-battery indication. Invalid sample windows or implausible cell
+voltage (outside 2.5–4.5 V) retain the previous estimate. Stored voltage and
+percentage change together only after validation. Values are held in RAM;
+no extra flash writes occur. The BLE battery format remains one unsigned byte.
+
+Percentage is approximate while the scale is loaded and particularly while
+charging. Do not infer USB power, charging completion, runtime or remaining mAh
+from voltage alone. Current, temperature, aging and recent load affect the
+voltage/SOC relationship; see
+[Analog Devices' fuel-gauging explanation](https://ez.analog.com/power/battery-management-system/a/documents/do6946/max17048-datasheet-shows-a-particular-voltage-level-on-battery-pack-can-have-various-state-of-charge-level).
+A measured discharge profile or dedicated fuel gauge would be needed for a
+better capacity estimate. The battery follow-up passed host tests and has been
+uploaded. For future deployments, upload `lib/battery.py`, `lib/oled_status.py` and the updated
+`lib/ble_scales.py` before `main.py` after a fresh
+verified backup, and compare voltage with a meter on battery power and during
+charging before claiming improved hardware accuracy.
 
 ## BLE reliability and range
 

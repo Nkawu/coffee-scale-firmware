@@ -40,6 +40,7 @@ class ActionTests(unittest.TestCase):
         self.app._last_sensor_attempt = 0
         self.app._shutting_down = False
         self.app._display_ready = True
+        self.app._battery_valid = False
 
     def test_tare_callback_only_requests_an_action(self):
         self.app.reset_callback(None)
@@ -239,7 +240,7 @@ class ActionTests(unittest.TestCase):
         self.app.screen.show.side_effect = StopFrame
         with self.assertRaises(StopFrame):
             self.app.display_weight()
-        self.app.screen.text.assert_called_once_with('SENSOR ERROR', 0, 12)
+        self.app.screen.text.assert_called_once_with('SENSOR ERROR', 0, 28)
 
     def test_sleep_after_failed_construction_still_drives_adc_power_down(self):
         self.app.hx = None

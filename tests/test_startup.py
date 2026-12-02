@@ -14,7 +14,7 @@ class ImportSafetyTests(unittest.TestCase):
     def test_import_does_not_load_hardware_or_start_the_application(self):
         real_import = builtins.__import__
         hardware_modules = {'esp32', 'machine', '_thread', 'bluetooth', 'art',
-                            'ble_scales', 'debounce', 'filtering', 'hx711', 'ssd1306'}
+                            'ble_scales', 'debounce', 'filtering', 'hx711', 'ssd1306', 'sh1107'}
 
         def guarded_import(name, *args, **kwargs):
             if name in hardware_modules:
@@ -65,6 +65,7 @@ class StartupTests(unittest.TestCase):
             return Mock(side_effect=build)
 
         self.display_factory = factory('display', self.display)
+        self.legacy_display_factory = factory('legacy display', self.display)
         self.ble_factory = factory('ble', self.radio)
         self.scales_factory = Mock(return_value=self.scales)
         self.hx_factory = factory('hx', self.hx)
@@ -83,11 +84,13 @@ class StartupTests(unittest.TestCase):
         self.art.show_digit = Mock()
         self.art.show_sprite = Mock()
         display_module = types.ModuleType('ssd1306')
-        display_module.SSD1306_I2C = self.display_factory
+        display_module.SSD1306_I2C = self.legacy_display_factory
+        sh1107_module = types.ModuleType('sh1107')
+        sh1107_module.SH1107_I2C = self.display_factory
         patches = [
             patch.dict(sys.modules, {'esp32': types.ModuleType('esp32'),
                                      'art': self.art,
-                                     'ssd1306': display_module}),
+                                     'ssd1306': display_module, 'sh1107': sh1107_module}),
             patch.object(sys.modules['bluetooth'], 'BLE', self.ble_factory),
             patch.object(self.env.ble_scales, 'BLEScales', self.scales_factory),
             patch.object(self.env.hx711, 'HX711', self.hx_factory),
@@ -110,9 +113,10 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.steps, ['i2c', 'display', 'ble', 'button', 'button', 'hx', 'tare'])
         self.machine.I2C.assert_called_once_with(
             -1, scl=self.env.pins[22], sda=self.env.pins[23])
-        self.display_factory.assert_called_once_with(width=128, height=32, i2c=self.bus, addr=0x3C)
+        self.display_factory.assert_called_once_with(width=128, height=64, i2c=self.bus, addr=0x3C, rotate=0)
         self.display.fill.assert_called_once_with(0)
-        self.art.show_sprite.assert_called_once_with(self.display, self.art.LOGO, 51, 1)
+        self.display.pixel.assert_called()
+        self.assertEqual(self.app._logo_started_ms, 0)
         self.display.show.assert_called_once_with()
         self.scales_factory.assert_called_once_with(self.radio)
         self.filter_factory.assert_called_once_with(0.03, q=0.1)
@@ -131,6 +135,27 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.app.bat_percent, 0)
         self.assertEqual(self.app.filtered_weight, 0)
         self.assertNotIn('_thread', self.app.__dict__)
+
+    def test_opposite_landscape_mounting_passes_rotation_to_the_driver(self):
+        self.app._DISPLAY_ROTATION = 180
+        self.app.initialize_hardware()
+        self.assertEqual(self.display_factory.call_args.kwargs['rotate'], 180)
+
+    def test_legacy_ssd1306_profile_retains_the_original_layout(self):
+        self.app._DISPLAY_DRIVER = 'ssd1306'
+        self.app._DISPLAY_HEIGHT = 32
+        self.app.initialize_hardware()
+        self.display_factory.assert_not_called()
+        self.legacy_display_factory.assert_called_once_with(
+            width=128, height=32, i2c=self.bus, addr=0x3C)
+        self.display.pixel.assert_called()
+        self.assertTrue(all(0 <= call.args[1] < 32 for call in self.display.pixel.call_args_list))
+
+    def test_unknown_display_profile_is_rejected_before_initialization(self):
+        self.app._DISPLAY_DRIVER = 'unknown'
+        with self.assertRaises(ValueError):
+            self.app.initialize_hardware()
+        self.assertEqual(self.steps, [])
 
     def test_display_initialization_failure_allows_headless_weighing(self):
         error = OSError('display unavailable')

@@ -20,12 +20,14 @@ device.
 | BLE | Upstream 32-bit service/characteristic and advertised UUIDs, notification/disconnect races, duplicate and asynchronous disconnects, per-client failures, deferred advertising, invalid-weight disconnects, stack recovery/backoff, shutdown and late events |
 | Protocol | Four-byte signed big-endian vectors, exact 32-bit boundaries, rounded endpoints, positive/negative weights beyond 327.65 g, values just outside range, nonfinite/invalid numbers, overflow protection, unchanged battery bytes |
 | Measurement | Recorded pin assignments and calibration setting, filter response to added/removed weight |
-| Battery | Existing conversion boundaries/limits, periodic refresh and wraparound, ADC recovery, sensing-off cleanup, retained last-good percentage, unknown-battery warning suppression, publication errors |
+| Battery | Vendor ADC/divider vectors, optional measured calibration and custom curves, monotonic bounded interpolation, trimmed spikes, smoothing/jitter suppression, immediate low-voltage response, invalid-measurement state preservation, periodic refresh and wraparound, ADC recovery, sensing-off cleanup and cancellation, unknown-battery warning suppression, publication errors |
 | Advertising | Flags/name/appearance, 16/32/128-bit UUID buffers, multiple UUIDs per complete/incomplete field, truncated/partial fields, padding termination |
 | Calibration | Inert imports, reference/factor validation, raw averaging, ignored early callbacks, deferred adjustments, request retention, zero-factor prevention, partial setup and Ctrl-C/error cleanup |
 | Startup | Inert imports, initialization settings, headless startup after OLED/I2C faults, battery ADC startup failure, BLE/button constructor failures, real HX711 missing-ADC behavior, early button registration, cancellable initialization |
 | Actions and recovery | Callback-only flags, sleep priority, noninterleaved clock frames, new requests retained during tare, pending-sleep cancellation, error display, backoff/wraparound, recovery without retaring a load |
 | Display and shutdown | One-frame rendering, complete small-text fallback for large values/signs, normal large digits, refresh limits and wraparound, display retry backoff, independent cleanup after peripheral errors, partial OLED initialization, missing devices, mandatory wake setup, no IO after shutdown, late-tare publication prevention |
+| SH1107 OLED | Landscape initialization, complete 1024-byte framebuffer transfer, first/last byte addressing, unchanged-frame suppression, clearing pixels, failed-transfer retry, 180-degree scan directions, invalid geometry/rotation, centered layout, legacy SSD1306 profile |
+| OLED status/logo | No clipped status pixels across battery/link/stability states, gauge fill, raw-weight stability window/drift/gaps/reset/wraparound, usable BLE link state, stale battery suppression, bean/text fit on both screen heights, minimum two-second logo hold without blocking weight/battery/BLE or sleep |
 
 The suite contains baseline checks plus regressions for completed reliability
 steps. The [upgrade baseline](../docs/upgrade-baseline.md) is historical: timer
@@ -46,6 +48,28 @@ regressions reproduce a 400 ms readiness delay with the real driver and verify
 that a valid reading preserves BLE and tare, while a persistent not-ready input
 still invalidates weight and disconnects after the bounded one-second wait. The
 three focused checks failed against the original 250 ms behavior before the fix.
+
+The SH1107 landscape update brings the suite to **176 tests**. Transport tests
+use the real driver with recording I2C and a buffer-only `framebuf` substitute;
+they check commands and bytes without emulating pixel drawing. Layout tests
+check application drawing coordinates. These checks do not establish the panel's
+physical orientation, visible edges, brightness or electrical behavior.
+
+The battery-estimation follow-up brings the suite to **189 tests**, replacing
+three legacy conversion checks with estimator and acquisition regressions. Tests
+reproduced disconnected sensing being published as empty and outlier distortion
+before the sampling integration changed. Meter calibration and cell-specific
+usable-charge accuracy remain unverified on hardware; passing ADC polynomial
+vectors does not establish a calibrated voltage or SOC measurement.
+
+The approved status layout and coffee-bean logo bring the suite to **204 tests**.
+The pixel recorder checks actual status/logo rendering bounds. Integration checks
+exercise live-state selection and the nonblocking logo hold; physical display,
+performance and browser checks remain required after deployment.
+
+The requested bolder startup lettering adds a regression for stronger strokes,
+centering and bounds, bringing the suite to **205 passing tests**. The native
+startup preview was regenerated from the implemented graphics.
 
 ## Isolation and limits
 
