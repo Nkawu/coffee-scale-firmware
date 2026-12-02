@@ -127,3 +127,11 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Local device connection settings
+/.ampy
+
+# Downloaded firmware and device backups
+/esp32-*.bin
+/fw-backup*.bin
+/.device-backups/

@@ -55,9 +55,13 @@ def decode_field(payload, adv_type):
     i = 0
     result = []
     while i + 1 < len(payload):
+        length = payload[i]
+        end = i + 1 + length
+        if length == 0 or end > len(payload):
+            break
         if payload[i + 1] == adv_type:
-            result.append(payload[i + 2 : i + payload[i] + 1])
-        i += 1 + payload[i]
+            result.append(payload[i + 2 : end])
+        i = end
     return result
 
 
@@ -68,12 +72,19 @@ def decode_name(payload):
 
 def decode_services(payload):
     services = []
-    for u in decode_field(payload, _ADV_TYPE_UUID16_COMPLETE):
-        services.append(bluetooth.UUID(struct.unpack("<h", u)[0]))
-    for u in decode_field(payload, _ADV_TYPE_UUID32_COMPLETE):
-        services.append(bluetooth.UUID(struct.unpack("<d", u)[0]))
-    for u in decode_field(payload, _ADV_TYPE_UUID128_COMPLETE):
-        services.append(bluetooth.UUID(u))
+    for size, field_types in (
+        (2, (_ADV_TYPE_UUID16_COMPLETE, _ADV_TYPE_UUID16_MORE)),
+        (4, (_ADV_TYPE_UUID32_COMPLETE, _ADV_TYPE_UUID32_MORE)),
+        (16, (_ADV_TYPE_UUID128_COMPLETE, _ADV_TYPE_UUID128_MORE)),
+    ):
+        for field_type in field_types:
+            for field in decode_field(payload, field_type):
+                if len(field) % size:
+                    continue
+                for start in range(0, len(field), size):
+                    # MicroPython v1.13 supports 2/4/16-byte UUID buffers, but
+                    # its integer constructor accepts only 16-bit values.
+                    services.append(bluetooth.UUID(field[start : start + size]))
     return services
 
 

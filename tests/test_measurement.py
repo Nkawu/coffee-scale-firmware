@@ -1,0 +1,33 @@
+import unittest
+
+from tests.support import use_firmware
+
+
+class MeasurementTests(unittest.TestCase):
+    def setUp(self):
+        self.env = use_firmware(self, 'main', 'filtering')
+
+    def test_pin_assignments_match_the_hardware_baseline(self):
+        expected = {'_HX711_DOUT': 14, '_HX711_SCK': 13, '_I2C_SDA': 23,
+                    '_I2C_SCL': 22, '_RESET_BUTTON_PIN': 15, '_SLEEP_BUTTON_PIN': 27,
+                    '_BAT_SWITCH_PIN': 2, '_BAT_VOLTAGE_PIN': 35,
+                    '_DISPLAY_WIDTH': 128, '_DISPLAY_HEIGHT': 64, '_DISPLAY_ADDR': 0x3C}
+        self.assertEqual({key: getattr(self.env.main, key) for key in expected}, expected)
+
+    def test_calibration_factor_matches_the_recorded_installation(self):
+        self.assertEqual(self.env.main._CALIBRATION_FACTOR, 1957.728)
+
+    def test_filter_smooths_a_positive_step_and_converges(self):
+        filt = self.env.filtering.KalmanFilter(0.03, q=0.1)
+        readings = [filt.update_estimate(18) for _ in range(50)]
+        self.assertTrue(0 < readings[0] < 18)
+        self.assertEqual(readings, sorted(readings))
+        self.assertAlmostEqual(readings[-1], 18, delta=0.05)
+
+    def test_filter_tracks_removal_into_negative_weight(self):
+        filt = self.env.filtering.KalmanFilter(0.03, q=0.1)
+        for _ in range(50):
+            filt.update_estimate(18)
+        readings = [filt.update_estimate(-18) for _ in range(50)]
+        self.assertEqual(readings, sorted(readings, reverse=True))
+        self.assertAlmostEqual(readings[-1], -18, delta=0.05)

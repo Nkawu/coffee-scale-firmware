@@ -24,7 +24,10 @@ SET_VCOM_DESEL = const(0xDB)
 TEST_CHUNK = const(8)
 
 class SH1107(FrameBuffer):
-    def __init__(self, width, height, external_vcc):
+    def __init__(self, width, height, external_vcc, rotate=0):
+        if rotate not in (0, 180):
+            raise ValueError('SH1107 rotation must be 0 or 180 degrees')
+        self.rotate_180 = rotate == 180
         self.external_vcc = external_vcc
         if width == 128 and height == 64:
             self.page_mode = False
@@ -43,14 +46,17 @@ class SH1107(FrameBuffer):
         self.init_display()
 
     def init_display(self):
+        com_direction = 0x00 if self.page_mode else 0x08
+        if self.rotate_180:
+            com_direction ^= 0x08
         for cmd in (
             SET_DISP |           0x00, # off
             # address setting
             SET_MEM_MODE |       (0x00 if self.page_mode else 0x01), # 0x00 = page, 0x01 = vertical
             # resolution and layout
             SET_DISP_START_LINE, 0x00,
-            SET_SEG_REMAP |      0x00, # 0x01 rotate 180 deg
-            SET_COM_OUT_DIR |    (0x00 if self.page_mode else 0x08), # 0x08 rotate 180 deg
+            SET_SEG_REMAP |      (0x01 if self.rotate_180 else 0x00),
+            SET_COM_OUT_DIR |    com_direction,
             SET_MUX_RATIO,       0x7f, # always this?
             SET_DISP_OFFSET,     0x60 if self.width != self.height else 0x00, # offseted for 64 x 128 (Aliexpress 0.96")
             # timing and driving scheme
@@ -129,12 +135,12 @@ class SH1107(FrameBuffer):
 
 
 class SH1107_I2C(SH1107):
-    def __init__(self, width, height, i2c, addr = 0x3C, external_vcc = False):
+    def __init__(self, width, height, i2c, addr = 0x3C, external_vcc = False, rotate=0):
         self.i2c = i2c
         self.addr = addr
         self.temp = bytearray(2)
         self.write_list = [b'\x40', None]  # Co=0, D/C#=1
-        super().__init__(width, height, external_vcc)
+        super().__init__(width, height, external_vcc, rotate=rotate)
 
     def write_cmd(self, cmd):
         self.temp[0] = 0x80  # Co=1, D/C#=0

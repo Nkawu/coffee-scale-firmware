@@ -5,7 +5,7 @@ import micropython
 
 try:
     from machine import Timer
-    timer_init = lambda t, p, cb: t.init(period=p, callback=cb)
+    timer_init = lambda t, p, cb: t.init(mode=Timer.ONE_SHOT, period=p, callback=cb)
 except ImportError:
     from pyb import Timer
     timer_init = lambda t, p, cb: t.init(freq=1000 // p, callback=cb)
@@ -14,7 +14,9 @@ except ImportError:
 micropython.alloc_emergency_exception_buf(100)
 
 class DebouncedSwitch:
-    def __init__(self, sw, cb, arg=None, delay=50, tid=4):
+    def __init__(self, sw, cb, arg=None, delay=50, tid=None):
+        if tid is None:
+            raise ValueError('Pass a distinct timer ID for each button')
         self.sw = sw
         # Create references to bound methods beforehand
         # http://docs.micropython.org/en/latest/pyboard/library/micropython.html#micropython.schedule
@@ -27,13 +29,19 @@ class DebouncedSwitch:
 
     def sw_cb(self, pin=None):
         self._set_cb(None)
-        timer_init(self.tim, self.delay, self._tim_cb)
+        try:
+            timer_init(self.tim, self.delay, self._tim_cb)
+        except Exception:
+            self._set_cb(self._sw_cb if self.cb else None)
+            raise
 
     def tim_cb(self, tim):
         tim.deinit()
-        if self.sw():
-            micropython.schedule(self.cb, self.arg)
-        self._set_cb(self._sw_cb if self.cb else None)
+        try:
+            if self.cb is not None and self.sw():
+                micropython.schedule(self.cb, self.arg)
+        finally:
+            self._set_cb(self._sw_cb if self.cb else None)
 
     def callback(self, cb, arg=None):
         self.tim.deinit()
