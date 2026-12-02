@@ -367,3 +367,50 @@ running. The operator subsequently confirmed that the bolder startup logo and
 updated display look correct. Known-weight/app agreement, the physical logo
 duration and sleep/wake/reconnect confirmation remain pending for this version.
 The voltage estimate remains uncalibrated against a meter.
+
+## HX711 deep-sleep clock hold, 2026-12-02
+
+The operator requested a software fix for retaining HX711 power-down during
+ESP32 deep sleep. Source now drives GPIO13 HIGH, enables its RTC pad hold via
+the legacy `Pin.PULL_HOLD` API and waits 1 ms. This is applied even without a
+working HX711 object. HX711 construction and `power_up()` explicitly clear the
+hold before driving the clock LOW. EXT0 wake on GPIO15 and the load-cell factor
+1957.728 are unchanged.
+
+The implementation was checked against official MicroPython v1.13
+`machine_pin.c` and ESP-IDF v4.0.1 `gpio.c`: pull omission preserves the hold,
+explicit `None` releases it, and GPIO13's generic hold calls route to RTC hold.
+All 211 tests pass; five new regressions failed before the source fix, and a
+sixth tests cleanup after a hold API error. The test substitute models held pad
+levels separately from requested output values and does not establish native
+electrical behavior or a measured battery saving.
+
+The operator confirmed that the scale was USB-connected and empty for upload.
+A fresh verified backup in
+`.device-backups/2026-12-02-before-hx711-hold-fix/` contains all 14 device files
+(72,136 bytes), with device hashes and local readback checked. The same board
+identity and interpreter were verified. `lib/hx711.py` was staged, hash-verified,
+compiled on the device and installed; `main.py` was uploaded last, hash-verified
+and compiled during cold startup. Boot configuration, interpreter, partitions,
+NVS and unrelated source files were preserved.
+
+The first 40-second startup capture was clean. A native ESP32 probe exercised
+the new `power_down_load_cell()` path, observed GPIO13 HIGH, requested LOW while
+held and still observed HIGH. `power_up()` released the hold and produced LOW;
+gain selection and ADC readings resumed. A second hold followed by HX711
+reconstruction also released the clock and resumed readings. Measured net
+readings after the two release paths were about -0.053 g and -0.023 g. The probe
+preserved calibration 1957.728 and the existing zero offset and made no device
+file changes. These are awake native hold/release checks, not a measured deep
+sleep waveform or current test.
+
+Live application status was healthy for sensor, SH1107 display, battery and
+four-byte BLE data, with advertising active. The empty filtered reading was
+about -0.0082 g. The final 40-second cold-start capture was also clean, and the
+normal application was left running. All 13 non-boot firmware files match the
+workspace by SHA-256; 29 Python files parse and `git diff --check` passes.
+The operator subsequently confirmed that left-button sleep, right-button wake
+and Bluefy reconnection all work as expected. This confirms the functional
+sleep/wake/reconnect sequence; a separate known-weight accuracy check has not
+been repeated for this version. The operator has no current-measurement setup;
+sleep current remains unmeasured.

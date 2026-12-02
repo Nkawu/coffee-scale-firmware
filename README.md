@@ -136,6 +136,31 @@ To return to the former SSD1306 screen, select `'ssd1306'` and height `32`; reta
   configured wake source. Physical sleep current and wake reliability still need
   verification on the scale.
 
+The HX711 sleep-hold follow-up additionally latches GPIO13 HIGH with
+`Pin.PULL_HOLD`, then waits 1 ms before continuing to deep sleep. This exceeds
+the HX711's required 60 microseconds of HIGH for power-down. GPIO13 is
+RTC-capable: the installed ESP-IDF generation routes its GPIO hold through the
+RTC pad hold function. HX711 initialization and `power_up()` explicitly use
+`pull=None` to release the hold before clocking data. Omitting the pull argument
+would leave the old hold unchanged on MicroPython 1.13. The hold also applies
+when the driver is missing or its power-down operation fails; a hold API error
+is logged and does not skip the remaining sleep cleanup.
+
+This follow-up passed 211 host tests and was uploaded on 2026-12-02 after a
+fresh verified backup. A native ESP32 probe confirmed that the held clock stays
+HIGH despite a LOW write and that `power_up()` and driver reconstruction release
+it and resume readings without changing calibration or tare. EXT0 wake on GPIO15
+and the existing button wiring are preserved. For future updates, deploy
+`lib/hx711.py` before `main.py`. The operator confirmed left-button sleep,
+right-button wake and Bluefy reconnection all work as expected with this fix.
+Known-weight accuracy has not been rechecked for this version.
+Sleep-current reduction and the clock waveform during actual deep sleep have
+not been measured. See [device validation](docs/device-validation.md). References:
+[MicroPython 1.13 pin implementation](https://github.com/micropython/micropython/blob/v1.13/ports/esp32/machine_pin.c),
+[ESP-IDF 4.0.1 GPIO hold routing](https://github.com/espressif/esp-idf/blob/v4.0.1/components/driver/gpio.c),
+[RTC GPIO hold](https://docs.espressif.com/projects/esp-idf/en/v4.0.4/api-reference/peripherals/gpio.html#_CPPv416rtc_gpio_hold_en10gpio_num_t),
+[HX711 power-down requirements](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf).
+
 ### OLED status layout
 
 The approved 128 x 64 layout is now implemented in source:

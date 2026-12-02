@@ -95,6 +95,15 @@ Current assignments in `firmware/main.py` are the reference:
   in the drivers. Keep diagnostic output limited in normal use.
 - Keep battery sensing switched off after sampling, and preserve OLED/HX711 power
   down and right-button wake behavior when entering deep sleep.
+  The HX711 sleep-hold follow-up latches RTC-capable GPIO13 HIGH with
+  `Pin.PULL_HOLD`, including missing/failed-driver paths, then waits 1 ms to
+  exceed the HX711's 60 us power-down requirement. The driver explicitly releases
+  the hold with `pull=None` in construction and `power_up()`; MicroPython 1.13
+  does not clear a hold when pull is omitted. Keep the hold in the ESP32 main
+  application and release in the shared driver so calibration can also recover
+  after wake. Preserve EXT0/GPIO15 wake and the current button wiring. This
+  change requires uploading both `lib/hx711.py` and `main.py` after a backup;
+  report hardware verification and current measurement separately from host tests.
 - Button callbacks only set tare/sleep request flags; the main loop owns ADC
   transactions and performs actions between complete clock frames. Sleep takes
   priority and can cancel readiness waits or multi-sample tare. Keep callbacks

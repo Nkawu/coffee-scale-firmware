@@ -20,7 +20,9 @@ class HX711:
         self.cancelled = cancelled
         self.last_wait_ms = 0
 
-        self.pSCK = Pin(pd_sck, mode=Pin.OUT)
+        # Explicit pull=None releases an RTC pad hold left by deep sleep on
+        # MicroPython 1.13; omitting pull leaves the previous hold unchanged.
+        self.pSCK = Pin(pd_sck, mode=Pin.OUT, pull=None)
         # An open/disconnected data wire must not look like ready-low data.
         self.pOUT = Pin(dout, mode=Pin.IN, pull=Pin.PULL_UP)
         self.pSCK.value(False)
@@ -131,4 +133,5 @@ class HX711:
         self.pSCK.value(True)
 
     def power_up(self):
+        self.pSCK.init(mode=Pin.OUT, pull=None)
         self.pSCK.value(False)

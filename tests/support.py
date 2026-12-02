@@ -27,18 +27,23 @@ class FakePin:
     OUT = 1
     PULL_DOWN = 2
     PULL_UP = 3
+    PULL_HOLD = 4
 
     def __init__(self, number):
         self.number = number
         self.level = 0
+        self.output_level = 0
+        self.held = False
         self.reads = deque()
         self.writes = []
         self.handler = None
 
     def __call__(self, value=_UNSET):
         if value is not _UNSET:
-            self.level = int(bool(value))
-            self.writes.append(self.level)
+            self.output_level = int(bool(value))
+            if not self.held:
+                self.level = self.output_level
+            self.writes.append(self.output_level)
         elif self.reads:
             return self.reads.popleft()
         return self.level
@@ -56,6 +61,10 @@ class FakePin:
             self.mode = mode
         if pull is not _UNSET:
             self.pull = pull
+            was_held = self.held
+            self.held = pull is not None and bool(pull & self.PULL_HOLD)
+            if was_held and not self.held:
+                self.level = self.output_level
 
     def irq(self, handler=None):
         self.handler = handler
@@ -192,13 +201,10 @@ class Hardware:
         self.idle_calls = 0
         self.irq_enabled = True
 
-    def pin(self, number, mode=None, pull=None):
+    def pin(self, number, mode=_UNSET, pull=_UNSET):
         if number not in self.pins:
             self.pins[number] = FakePin(number)
-        if mode is not None:
-            self.pins[number].mode = mode
-        if pull is not None:
-            self.pins[number].pull = pull
+        self.pins[number].init(mode=mode, pull=pull)
         return self.pins[number]
 
     def timer(self, number):
@@ -245,7 +251,7 @@ def firmware_modules(*names):
     # Use a callable carrying Pin's constants, as the driver expects.
     def pin_factory(*args, **kwargs):
         return hardware.pin(*args, **kwargs)
-    for name in ('IN', 'OUT', 'PULL_DOWN', 'PULL_UP'):
+    for name in ('IN', 'OUT', 'PULL_DOWN', 'PULL_UP', 'PULL_HOLD'):
         setattr(pin_factory, name, getattr(FakePin, name))
     machine.Pin = pin_factory
     def timer_factory(number):

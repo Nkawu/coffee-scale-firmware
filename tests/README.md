@@ -71,6 +71,15 @@ The requested bolder startup lettering adds a regression for stronger strokes,
 centering and bounds, bringing the suite to **205 passing tests**. The native
 startup preview was regenerated from the implemented graphics.
 
+The HX711 sleep-hold fix brings the suite to **211 tests**. The pin substitute
+now distinguishes an omitted pull argument from explicit `None` and retains a
+held pad's level despite output-register writes. Five regressions failed before
+the fix: wake initialization/power-up failed to release an existing hold, and
+normal/missing/failed-driver shutdown did not hold the clock HIGH. A further
+check verifies reported hold failure does not skip other cleanup or wake setup.
+The pin model checks software ordering; it does not measure electrical levels,
+native pad retention or sleep current.
+
 ## Isolation and limits
 
 `support.py` loads selected library modules and inert `main.py` with fresh GPIO,

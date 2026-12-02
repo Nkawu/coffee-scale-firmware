@@ -25,6 +25,24 @@ class HX711Tests(unittest.TestCase):
         self.assertFalse(self.data.reads)
         self.assertFalse(self.clock.level)
 
+    def test_constructor_releases_a_clock_held_high_after_deep_sleep(self):
+        self.clock.value(1)
+        self.clock.init(pull=self.clock.PULL_HOLD)
+        self.clock.value(0)
+        self.assertEqual(self.clock.level, 1)
+        self.feed(0, 0)
+        self.env.hx711.HX711(dout=14, pd_sck=13, gain=64)
+        self.assertFalse(self.clock.held)
+        self.assertEqual(self.clock.level, 0)
+        self.assertFalse(self.data.reads)
+
+    def test_power_up_releases_a_clock_hold_before_driving_it_low(self):
+        self.clock.value(1)
+        self.clock.init(pull=self.clock.PULL_HOLD)
+        self.hx.power_up()
+        self.assertFalse(self.clock.held)
+        self.assertEqual(self.clock.level, 0)
+
     def test_reads_full_signed_24_bit_range(self):
         for value in (0, 1, 0x7FFFFF, -1, -0x800000):
             with self.subTest(value=value):

@@ -366,6 +366,51 @@ class RuntimeTests(unittest.TestCase):
         self.app.reset_sw.callback.assert_called_once_with(None)
         self.app.sleep_sw.callback.assert_called_once_with(None)
 
+    def test_sleep_holds_the_clock_high_before_entering_deep_sleep(self):
+        def check_sleep():
+            clock = self.env.pin(13)
+            self.assertEqual(clock.level, 1)
+            self.assertTrue(clock.held)
+            self.assertGreaterEqual(self.env.clock.now, 1)
+            clock.value(0)
+            self.assertEqual(clock.level, 1)
+        self.app.machine.deepsleep.side_effect = check_sleep
+        self.app.enter_sleep()
+        self.app.machine.deepsleep.assert_called_once_with()
+
+    def test_sleep_holds_the_clock_when_the_adc_is_missing(self):
+        self.app.hx = None
+        self.app.enter_sleep()
+        self.assertTrue(self.env.pin(13).held)
+        self.assertEqual(self.env.pin(13).level, 1)
+        self.app.machine.deepsleep.assert_called_once_with()
+
+    def test_sleep_holds_the_clock_when_driver_power_down_fails(self):
+        self.app.hx.power_down.side_effect = OSError('driver failure')
+        with redirect_stdout(io.StringIO()):
+            self.app.enter_sleep()
+        self.assertTrue(self.env.pin(13).held)
+        self.assertEqual(self.env.pin(13).level, 1)
+        self.app.machine.deepsleep.assert_called_once_with()
+
+    def test_hold_failure_is_reported_without_skipping_other_sleep_cleanup(self):
+        clock = self.env.pin(13)
+        initialize = clock.init
+
+        def fail_hold(*args, **kwargs):
+            if kwargs.get('pull') == clock.PULL_HOLD:
+                raise OSError('hold unavailable')
+            return initialize(*args, **kwargs)
+
+        with patch.object(clock, 'init', side_effect=fail_hold):
+            with redirect_stdout(io.StringIO()) as log:
+                self.app.enter_sleep()
+        self.assertIn('Shutdown cleanup failed: load cell', log.getvalue())
+        self.app.screen.poweroff.assert_called_once_with()
+        self.assertEqual(self.app.vsense_switch.level, 0)
+        self.app.esp32.wake_on_ext0.assert_called_once()
+        self.app.machine.deepsleep.assert_called_once_with()
+
     def test_failed_adc_power_down_falls_back_to_driving_the_clock_high(self):
         self.app.hx.power_down.side_effect = OSError('driver failure')
         with redirect_stdout(io.StringIO()):

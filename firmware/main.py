@@ -179,11 +179,15 @@ def power_down_load_cell():
     if hx is not None:
         try:
             hx.power_down()
-            return
         except OSError as error:
             print('Load-cell power-down failed:', error)
-    # The ADC may be powered even if its constructor or driver failed.
-    machine.Pin(_HX711_SCK, machine.Pin.OUT).value(1)
+    # Always assert and hold the clock, including partial/failed driver setup.
+    # GPIO13 is RTC-capable: ESP-IDF routes PULL_HOLD to rtc_gpio_hold_en.
+    clock = machine.Pin(_HX711_SCK, machine.Pin.OUT, pull=None)
+    clock.value(1)
+    clock.init(pull=machine.Pin.PULL_HOLD)
+    # HX711 needs HIGH for >60 us. The hold then preserves it during sleep.
+    time.sleep_ms(1)
 
 
 def power_down_display():
