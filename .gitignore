@@ -134,3 +134,4 @@ dmypy.json
 # Downloaded firmware and device backups
 /esp32-*.bin
 /fw-backup*.bin
+/.device-backups/
