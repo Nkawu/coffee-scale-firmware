@@ -243,7 +243,7 @@ class Hardware:
 def firmware_modules(*names):
     """Load inert modules with isolated, per-test hardware state."""
     allowed = {'hx711', 'filtering', 'debounce', 'ble_advertising', 'ble_scales',
-               'scale_protocol', 'main', 'calibrate', 'sh1107', 'battery', 'oled_status'}
+               'scale_protocol', 'main', 'calibrate', 'battery'}
     if not set(names) <= allowed:
         raise ValueError('Device entry points must not be imported by host tests')
     hardware = Hardware()
@@ -277,8 +277,6 @@ def firmware_modules(*names):
     time.ticks_diff = hardware.clock.ticks_diff
     time.sleep_ms = hardware.clock.sleep_ms
     names = list(names)
-    if 'main' in names and 'oled_status' not in names:
-        names.insert(0, 'oled_status')
     if 'main' in names and 'battery' not in names:
         names.insert(0, 'battery')
     if 'ble_scales' in names and 'ble_advertising' not in names:

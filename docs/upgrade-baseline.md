@@ -66,9 +66,6 @@ still need confirmation on the physical scale.
 | Battery sense enable | GPIO2 |
 | Battery ADC | GPIO35, `ADC.ATTN_11DB` |
 
-`sh1107.py` is present but is not the selected display driver. Do not substitute
-another project's display, pinout, or battery-divider assumptions.
-
 ## Measurement and power behavior
 
 | Setting | Source baseline |

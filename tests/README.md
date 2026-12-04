@@ -25,9 +25,7 @@ device.
 | Calibration | Inert imports, reference/factor validation, raw averaging, ignored early callbacks, deferred adjustments, request retention, zero-factor prevention, partial setup and Ctrl-C/error cleanup |
 | Startup | Inert imports, initialization settings, headless startup after OLED/I2C faults, battery ADC startup failure, BLE/button constructor failures, real HX711 missing-ADC behavior, early button registration, cancellable initialization |
 | Actions and recovery | Callback-only flags, sleep priority, noninterleaved clock frames, new requests retained during tare, pending-sleep cancellation, error display, backoff/wraparound, recovery without retaring a load |
-| Display and shutdown | One-frame rendering, complete small-text fallback for large values/signs, normal large digits, refresh limits and wraparound, display retry backoff, independent cleanup after peripheral errors, partial OLED initialization, missing devices, mandatory wake setup, no IO after shutdown, late-tare publication prevention |
-| SH1107 OLED | Landscape initialization, complete 1024-byte framebuffer transfer, first/last byte addressing, unchanged-frame suppression, clearing pixels, failed-transfer retry, 180-degree scan directions, invalid geometry/rotation, centered layout, legacy SSD1306 profile |
-| OLED status/logo | No clipped status pixels across battery/link/stability states, gauge fill, raw-weight stability window/drift/gaps/reset/wraparound, usable BLE link state, stale battery suppression, bean/text fit on both screen heights, minimum two-second logo hold without blocking weight/battery/BLE or sleep |
+| Display and shutdown | Original SSD1306 geometry and startup logo, one-frame rendering, low-battery icon, full signed values and sensor errors, refresh limits and wraparound, retry backoff, independent cleanup after peripheral errors, partial initialization, missing devices, mandatory wake setup, no IO after shutdown, late-tare publication prevention |
 
 The suite contains baseline checks plus regressions for completed reliability
 steps. The [upgrade baseline](../docs/upgrade-baseline.md) is historical: timer
@@ -49,36 +47,14 @@ that a valid reading preserves BLE and tare, while a persistent not-ready input
 still invalidates weight and disconnects after the bounded one-second wait. The
 three focused checks failed against the original 250 ms behavior before the fix.
 
-The SH1107 landscape update brings the suite to **176 tests**. Transport tests
-use the real driver with recording I2C and a buffer-only `framebuf` substitute;
-they check commands and bytes without emulating pixel drawing. Layout tests
-check application drawing coordinates. These checks do not establish the panel's
-physical orientation, visible edges, brightness or electrical behavior.
+Battery tests exercise the estimator and the acquisition path, including
+outlier rejection and disconnected sensing. Meter calibration and cell-specific
+usable-charge accuracy still require hardware measurements.
 
-The battery-estimation follow-up brings the suite to **189 tests**, replacing
-three legacy conversion checks with estimator and acquisition regressions. Tests
-reproduced disconnected sensing being published as empty and outlier distortion
-before the sampling integration changed. Meter calibration and cell-specific
-usable-charge accuracy remain unverified on hardware; passing ADC polynomial
-vectors does not establish a calibrated voltage or SOC measurement.
-
-The approved status layout and coffee-bean logo bring the suite to **204 tests**.
-The pixel recorder checks actual status/logo rendering bounds. Integration checks
-exercise live-state selection and the nonblocking logo hold; physical display,
-performance and browser checks remain required after deployment.
-
-The requested bolder startup lettering adds a regression for stronger strokes,
-centering and bounds, bringing the suite to **205 passing tests**. The native
-startup preview was regenerated from the implemented graphics.
-
-The HX711 sleep-hold fix brings the suite to **211 tests**. The pin substitute
-now distinguishes an omitted pull argument from explicit `None` and retains a
-held pad's level despite output-register writes. Five regressions failed before
-the fix: wake initialization/power-up failed to release an existing hold, and
-normal/missing/failed-driver shutdown did not hold the clock HIGH. A further
-check verifies reported hold failure does not skip other cleanup or wake setup.
-The pin model checks software ordering; it does not measure electrical levels,
-native pad retention or sleep current.
+For deep-sleep coverage, the pin substitute distinguishes an omitted pull
+argument from explicit `None` and retains a held pad's level despite output
+register writes. Tests check clock hold with normal, missing and failed drivers,
+hold release on wake, and cleanup after hold API errors.
 
 ## Isolation and limits
 

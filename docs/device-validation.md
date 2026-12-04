@@ -1,6 +1,6 @@
 # Scale deployment and initial device checks
 
-Recorded on **2026-12-02** for step 9. The source update is installed. Initial
+Recorded on **2026-12-02** for the step 9 deployment. Initial
 100 g reference checks and agreement with the hosted browser are recorded below;
 loaded tare, positive/negative range, short connected stability, sleep/wake and
 post-wake reconnection have now passed. Requested calibration and the final
@@ -226,147 +226,32 @@ The [host validation report](validation-report.md) and
 [BLE compatibility notes](ble-compatibility.md) provide the source-level checks,
 wire format and remaining limitations.
 
-## SH1107 OLED follow-up, 2026-12-02
-
-The operator replaced the former 0.91-inch SSD1306 128 x 32 display with a
-GME64128-11 and confirmed landscape mounting and a USB connection. The
-[manufacturer's module specification](https://goldenmorninglcd.com/oled-display-module/0.96-inch-64x128-sh1107-gme64128-11/)
-identifies SH1107, native 64 x 128, four-pin I2C. The selected logical framebuffer
-is 128 x 64 (1024 bytes), address 0x3C, with the existing GPIO23/GPIO22 wiring.
-The former 32-pixel-high graphics are centered vertically. An optional 180-degree
-scan setting accommodates the opposite physical mounting direction.
-
-Host validation: all 176 tests passed, 25 Python files parsed without executing
-entry points, and `git diff --check` passed. Driver tests cover initialization,
-full/changed/cleared framebuffer transfers, first/last addressing, retry after
-transfer failure and rotation validation. Startup tests retain the old SSD1306
-profile. Calibration factor 1957.728 and the four-byte BLE protocol are unchanged.
-
-After the operator confirmed an empty platform, a fresh private filesystem backup
-was created in `.device-backups/2026-12-02-before-sh1107-upgrade/`: all 12 files
-(59,038 bytes) matched device SHA-256 and local readback. The identified scale
-was unchanged (UID `44179358ea98`, `/dev/cu.usbserial-015E0000`, MicroPython 1.13).
-`lib/sh1107.py` and then `main.py` were staged and installed with matching hashes.
-Boot configuration, interpreter, partitions and NVS were preserved. The driver
-was compiled before promotion; the larger main module was compiled during cold
-startup rather than alongside the old application in its limited heap.
-
-An EN hardware reset avoided the existing native soft-restart limitation. A
-40-second startup capture contained no traceback, memory, sensor, display or BLE
-error messages. The live application reported a ready SH1107 128 x 64 display,
-1024-byte framebuffer, healthy sensor/battery state, BLE advertising and a
-four-byte weight value. Unloaded filtered weight was about -0.0042 g, rounding
-to 0.00 g. The installed calibration factor remained 1957.728. Installed source
-hashes and the unchanged boot configuration were checked again after startup.
-A final EN reset and second 40-second capture also contained none of those error
-messages; the normal application was left running. Private backup/deployment
-manifests and captures remain ignored.
-
-After deployment, the operator confirmed that the replacement OLED displays
-correctly. The installed orientation and visible layout are accepted without
-changing the default rotation. Matching 100 g OLED/app readings, OLED power-off
-during sleep, right-button wake and browser reconnection remain to be checked
-with the replacement display. Earlier SSD1306 results above remain historical
-and do not establish those checks for the replacement display.
-
 ## Battery estimator source follow-up, 2026-12-02
 
 The operator identified the cell as Samsung ICR18650-26J M and reported around
 2600 mAh during recharge. Source now includes `lib/battery.py` and uses the
 manufacturer's approximate ADC correction, optional measured voltage anchors,
 trimmed acquisition, interpolation and smoothing as described in the README.
-All 189 host tests pass and 27 Python files parse; device voltage/SOC accuracy
-has not been checked. The provisional percentage curve has not been measured
-for this cell in this scale. Recharge capacity is not a discharge characterization.
-
-At this source checkpoint the battery changes had not been uploaded or
-committed; the scale was running the accepted OLED update with its prior
-battery conversion. The subsequent deployment is recorded below. The
-additional operator-supplied forum note
-(`https://forum.ezsbc.com/viewtopic.php?p=11180&hilit=feather#p11180`) initially
-returned HTTP 406. The operator subsequently supplied its text and graph, which
-were reviewed. The report's four boards read 3.87, 3.66, 3.61 and 3.58 V against
+Host tests cover the estimator and acquisition. The provisional percentage
+curve still needs measurement for this cell in this scale. The operator supplied
+a forum report
+from other Feather boards. Four boards read 3.87, 3.66, 3.61 and 3.58 V against
 a common 3.72 V meter reading. The graph shows intermittent downward outliers
 and an apparent offset between ADC and INA219 trends. This supports the new
 outlier filtering and optional per-board calibration; it does not validate the
 generic polynomial or calibrate this scale. The firmware's explicit 11 dB
 attenuation must be retained when collecting measured anchors. A meter reading
 for the installed board is still needed; a second voltage point would allow
-both gain and offset to be corrected. No further source algorithm change was
-required by the supplied forum text.
+both gain and offset to be corrected. [EzSBC forum report](https://forum.ezsbc.com/viewtopic.php?p=11180&hilit=feather#p11180)
 
-Before battery deployment, create a fresh backup and upload `lib/battery.py`
-before `main.py`. Compare the estimate with actual cell voltage on battery
-power and while charging. Preserve the existing load-cell calibration and boot
-configuration. The battery percentage, BLE status and stability additions were
-subsequently approved and implemented as recorded below; the deployed OLED
-layout was unchanged until the subsequent USB update.
+During the December 2 deployment, a 40-second startup capture reported
+approximately 4.064 V and 90% charge. The firmware switched battery sensing
+off after measuring. A meter comparison and cell-specific charge validation
+remain pending.
 
-## Approved status rows and coffee-bean logo, 2026-12-02
-
-The operator approved the display preview and requested USB deployment. They
-initially marked the scale **not ready yet**, so no serial access was attempted
-then. They subsequently confirmed readiness and approved the new startup logo,
-authorizing the combined upload with an empty platform.
-
-Source now includes `lib/oled_status.py`, an updated BLE driver's read-only
-usable-connection property and main-loop integration. The status rows preserve
-large weight graphics and add BLE link state, an approximate battery gauge and
-percentage, raw-reading stability, and filtered cell voltage. A subsequent
-request replaced the startup logo with a stylized bean and `COFFEE SCALE`, held
-for at least two seconds without delaying sleep handling or blocking weighing,
-battery updates or BLE. Native preview images are under `docs/images/`.
-
-All 204 host tests passed. Physical layout/readings, minimum visible logo time,
-BLE connection/disconnection status, battery voltage and sleep/wake/reconnect
-remain to be verified after deployment. The generic voltage/charge estimate is
-not meter-calibrated. Required source uploads are `lib/battery.py`,
-`lib/oled_status.py`, `lib/ble_scales.py` and `main.py` last, following a fresh
-verified backup. Retain boot settings, interpreter, partitions, NVS and the
-measured load-cell factor 1957.728.
-
-### USB deployment and bolder lettering
-
-A fresh verified backup in
-`.device-backups/2026-12-02-before-logo-status-upgrade/` contains all 12 device
-files (60,030 bytes). The same UID `44179358ea98` and USB port were verified.
-The battery, status-rendering and BLE modules were staged, hash-verified and
-compiled on the device. `main.py` was uploaded last, hash-verified and compiled
-during cold startup to avoid holding both applications in the legacy heap.
-Every unrelated device file, including boot configuration, was verified unchanged.
-
-The application reported healthy sensor/display/battery state, BLE advertising,
-four-byte weight values and an unloaded filtered reading of about 0.0096 g.
-The battery estimate was 90% at approximately 4.064 V; this is not a multimeter
-comparison or a validated charge measurement. Calibration remained 1957.728,
-and battery sensing was switched off after measurement. Two 40-second startup
-captures contained no traceback, memory, sensor, display or BLE error messages.
-An initial diagnostic expected a private `const()` name in globals; MicroPython
-optimized it out. The probe was corrected and the 2000 ms setting was verified
-in the hash-matched main source. Its recovery startup was also clean; this was
-a diagnostic correction, not a firmware startup fault.
-
-During verification, the operator requested bolder `COFFEE SCALE` lettering.
-The logo now uses thicker strokes while keeping the bean silhouette and timing
-unchanged. Its bounds/centering regression brings the suite to 205 passing
-tests, and the native preview was regenerated. A second verified backup in
-`.device-backups/2026-12-02-before-bold-logo-upgrade/` contains all 14 files
-(71,900 bytes). Only `lib/oled_status.py` needed replacement for this follow-up;
-it was compiled, installed and hash-verified. The interpreter, partitions, NVS,
-boot configuration and all other device source files were preserved.
-
-The bolder version passed both 40-second startup captures without traceback,
-memory, sensor, display or BLE error messages. Its live status again showed a
-healthy 128 x 64 SH1107 display, sensor and battery state, initialized stability
-tracking and completed logo hold. A BLE client was connected and the weight
-characteristic still contained four bytes. The empty filtered reading was about
--0.0073 g, rounding to 0.00 g; the battery estimate was 91% with filtered voltage
-about 4.067 V. All 13 non-boot firmware files match the workspace by SHA-256;
-29 Python files parse and `git diff --check` passes. The application was left
-running. The operator subsequently confirmed that the bolder startup logo and
-updated display look correct. Known-weight/app agreement, the physical logo
-duration and sleep/wake/reconnect confirmation remain pending for this version.
-The voltage estimate remains uncalibrated against a meter.
+Before deploying battery changes, create a fresh backup and upload
+`lib/battery.py` before `main.py`. Preserve the existing load-cell calibration
+and boot configuration.
 
 ## HX711 deep-sleep clock hold, 2026-12-02
 
@@ -380,8 +265,8 @@ hold before driving the clock LOW. EXT0 wake on GPIO15 and the load-cell factor
 The implementation was checked against official MicroPython v1.13
 `machine_pin.c` and ESP-IDF v4.0.1 `gpio.c`: pull omission preserves the hold,
 explicit `None` releases it, and GPIO13's generic hold calls route to RTC hold.
-All 211 tests pass; five new regressions failed before the source fix, and a
-sixth tests cleanup after a hold API error. The test substitute models held pad
+Five host regressions failed before the source fix. A sixth checks cleanup
+after a hold API error. The test substitute models held pad
 levels separately from requested output values and does not establish native
 electrical behavior or a measured battery saving.
 
@@ -404,13 +289,18 @@ preserved calibration 1957.728 and the existing zero offset and made no device
 file changes. These are awake native hold/release checks, not a measured deep
 sleep waveform or current test.
 
-Live application status was healthy for sensor, SH1107 display, battery and
-four-byte BLE data, with advertising active. The empty filtered reading was
-about -0.0082 g. The final 40-second cold-start capture was also clean, and the
-normal application was left running. All 13 non-boot firmware files match the
-workspace by SHA-256; 29 Python files parse and `git diff --check` passes.
+The live application reported healthy sensor and battery state, four-byte BLE
+data, and active advertising. The empty filtered reading was about -0.0082 g.
+The final 40-second cold-start capture was clean, and installed non-boot files
+matched the source at the time of deployment.
 The operator subsequently confirmed that left-button sleep, right-button wake
 and Bluefy reconnection all work as expected. This confirms the functional
 sleep/wake/reconnect sequence; a separate known-weight accuracy check has not
 been repeated for this version. The operator has no current-measurement setup;
 sleep current remains unmeasured.
+
+## SSD1306 configuration
+
+Host tests verify initialization of the original 128 × 32 SSD1306 at `0x3C`,
+weighing and error layouts, the low-battery icon, and display recovery. Physical
+display and sleep/wake checks for this source revision are pending.

@@ -240,7 +240,7 @@ class ActionTests(unittest.TestCase):
         self.app.screen.show.side_effect = StopFrame
         with self.assertRaises(StopFrame):
             self.app.display_weight()
-        self.app.screen.text.assert_called_once_with('SENSOR ERROR', 0, 28)
+        self.app.screen.text.assert_called_once_with('SENSOR ERROR', 0, 12)
 
     def test_sleep_after_failed_construction_still_drives_adc_power_down(self):
         self.app.hx = None

@@ -99,34 +99,18 @@ interpreter soft-restart limitation.
 
 ## Display, battery, and shutdown
 
-The installed replacement is a **GME64128-11**, which the
-[manufacturer identifies as SH1107, native 64 × 128, four-pin I2C](https://goldenmorninglcd.com/oled-display-module/0.96-inch-64x128-sh1107-gme64128-11/).
-It is mounted sideways for a **128 × 64 landscape** display. The firmware now
-selects `lib/sh1107.py`; screen size alone does not identify the controller.
-The existing weight graphics and logo are centered vertically in the taller
-screen. Calibration and the BLE protocol are unchanged.
+The firmware uses the original **128 × 32 SSD1306 I²C OLED** at address
+`0x3C`. Connect SDA to GPIO23, SCL to GPIO22, and supply 3.3 V and GND.
+Follow the labels on the module when wiring it. The compact weighing screen
+shows large digits and a low-battery icon when a valid estimate is 20% or less.
+Startup shows the original logo before the first weighing frame.
 
-Display settings are near the top of `firmware/main.py`: `_DISPLAY_DRIVER =
-'sh1107'`, width `128`, height `64`, address `0x3C`, rotation `0`. Set
-`_DISPLAY_ROTATION` to `180` if the installed panel is upside down. Wiring remains
-SDA GPIO23, SCL GPIO22, GND and 3.3 V; follow the replacement board's printed pin
-labels rather than assuming the connector order matches the old display.
-To return to the former SSD1306 screen, select `'ssd1306'` and height `32`; retain
-`lib/ssd1306.py`. Back up device files before uploading the selected driver and
-`main.py` (last). See the OLED follow-up in
-[device validation](docs/device-validation.md) for deployment and visual checks.
-
-- The main loop owns hardware operations; there is no display thread. Normal
-  display frames are scheduled at intervals of at least 100 ms, subject to sensor
-  and I2C latency. Startup/recovery renders a stylized coffee bean and
-  `COFFEE SCALE` for at least two seconds. The hold is timed in the main loop;
-  weighing, battery updates, BLE and sleep handling continue without a blocking
-  two-second delay.
+- The main loop owns hardware operations. Normal display frames are scheduled
+  at intervals of at least 100 ms, subject to sensor and I2C latency.
 - An unavailable OLED or I2C bus does not prevent weighing. Failed display
   updates are logged and reinitialization is attempted after a five-second
-  backoff. Weight rounding and the OLED address `0x3C` are preserved. Normal
-  readings retain the large font; values too wide for it use complete small text
-  so leading digits and the minus sign are not clipped.
+  backoff. Normal readings use large digits. Values too wide for that layout
+  use smaller text to keep the full value and sign visible.
 - Battery sampling runs on the first available loop and then every 30 seconds.
   After a 10 ms settling delay it discards the first conversion, takes 16 samples
   spaced 1 ms apart, and averages after discarding the two highest and two lowest.
@@ -153,54 +137,19 @@ would leave the old hold unchanged on MicroPython 1.13. The hold also applies
 when the driver is missing or its power-down operation fails; a hold API error
 is logged and does not skip the remaining sleep cleanup.
 
-This follow-up passed 211 host tests and was uploaded on 2026-12-02 after a
-fresh verified backup. A native ESP32 probe confirmed that the held clock stays
-HIGH despite a LOW write and that `power_up()` and driver reconstruction release
-it and resume readings without changing calibration or tare. EXT0 wake on GPIO15
-and the existing button wiring are preserved. For future updates, deploy
+The clock-hold fix was tested on the ESP32 on 2026-12-02. A native probe
+confirmed that the held clock stays HIGH despite a LOW write. It also verified
+that `power_up()` and driver reconstruction release the hold and resume
+readings with the saved calibration and tare offset. For future updates, deploy
 `lib/hx711.py` before `main.py`. The operator confirmed left-button sleep,
-right-button wake and Bluefy reconnection all work as expected with this fix.
-Known-weight accuracy has not been rechecked for this version.
-Sleep-current reduction and the clock waveform during actual deep sleep have
-not been measured. See [device validation](docs/device-validation.md). References:
+right-button wake and Bluefy reconnection worked with this fix.
+The restored SSD1306 configuration was verified in host tests. Device checks
+for this source revision and sleep-current measurements are pending.
+See [device validation](docs/device-validation.md) for the hardware record.
 [MicroPython 1.13 pin implementation](https://github.com/micropython/micropython/blob/v1.13/ports/esp32/machine_pin.c),
 [ESP-IDF 4.0.1 GPIO hold routing](https://github.com/espressif/esp-idf/blob/v4.0.1/components/driver/gpio.c),
 [RTC GPIO hold](https://docs.espressif.com/projects/esp-idf/en/v4.0.4/api-reference/peripherals/gpio.html#_CPPv416rtc_gpio_hold_en10gpio_num_t),
 [HX711 power-down requirements](https://cdn.sparkfun.com/datasheets/Sensors/ForceFlex/hx711_english.pdf).
-
-### OLED status layout
-
-The approved 128 x 64 layout is now implemented in source:
-
-![OLED status example](docs/images/oled-status-example.png)
-
-- Top row: `BLE OK` for a usable connected client, `BLE...` while waiting for
-  a client with valid weight available, and `BLE --` when unavailable. A five-bar
-  battery gauge and approximate whole-number percentage fill the right side.
-- Centre: the existing large weight digits. Sensor/range errors and complete
-  small-text fallback for large values retain their existing behavior.
-- Bottom row: `STABLE` after at least one second of raw readings within a
-  0.10 g band, otherwise `MOVING`; unavailable readings show `--`. Gaps longer
-  than 500 ms, tare, sensor recovery/failure and invalid weights reset stability.
-  This is an indication of short-term steadiness, not calibrated accuracy.
-  Filtered cell voltage appears on the right.
-- Battery values appear as unknown before a valid measurement and after
-  120 seconds without a successful refresh. The last good estimate remains in
-  RAM; the existing BLE battery byte format and retention policy are unchanged.
-- The former 128 x 32 profile keeps its compact weighing layout and low-battery
-  icon. It does not attempt to draw the new status rows.
-
-The startup screen replaces the old geometric logo:
-
-![Coffee bean startup logo](docs/images/oled-startup.png)
-
-These images are native 128 x 64 renders from the implemented graphics; runtime
-values are illustrative. Status/logo changes and the battery estimator were
-uploaded and hash-verified on 2026-12-02 after fresh filesystem backups. The
-operator subsequently requested bolder `COFFEE SCALE` lettering; that version
-is also installed. Calibration factor 1957.728, boot settings and the installed
-interpreter are preserved. See [device validation](docs/device-validation.md)
-for startup checks and remaining visual/browser/meter checks.
 
 ### Battery estimate and calibration
 
@@ -271,11 +220,9 @@ from voltage alone. Current, temperature, aging and recent load affect the
 voltage/SOC relationship; see
 [Analog Devices' fuel-gauging explanation](https://ez.analog.com/power/battery-management-system/a/documents/do6946/max17048-datasheet-shows-a-particular-voltage-level-on-battery-pack-can-have-various-state-of-charge-level).
 A measured discharge profile or dedicated fuel gauge would be needed for a
-better capacity estimate. The battery follow-up passed host tests and has been
-uploaded. For future deployments, upload `lib/battery.py`, `lib/oled_status.py` and the updated
-`lib/ble_scales.py` before `main.py` after a fresh
-verified backup, and compare voltage with a meter on battery power and during
-charging before claiming improved hardware accuracy.
+better capacity estimate. Back up the device before deploying the firmware.
+Upload `lib/battery.py` before `main.py`. To check hardware accuracy, compare
+the estimated voltage with a meter on battery power and during charging.
 
 ## BLE reliability and range
 

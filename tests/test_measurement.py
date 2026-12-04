@@ -11,7 +11,7 @@ class MeasurementTests(unittest.TestCase):
         expected = {'_HX711_DOUT': 14, '_HX711_SCK': 13, '_I2C_SDA': 23,
                     '_I2C_SCL': 22, '_RESET_BUTTON_PIN': 15, '_SLEEP_BUTTON_PIN': 27,
                     '_BAT_SWITCH_PIN': 2, '_BAT_VOLTAGE_PIN': 35,
-                    '_DISPLAY_WIDTH': 128, '_DISPLAY_HEIGHT': 64, '_DISPLAY_ADDR': 0x3C}
+                    '_SSD1306_WIDTH': 128, '_SSD1306_HEIGHT': 32, '_SSD1306_ADDR': 0x3C}
         self.assertEqual({key: getattr(self.env.main, key) for key in expected}, expected)
 
     def test_calibration_factor_matches_the_recorded_installation(self):

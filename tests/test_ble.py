@@ -25,19 +25,6 @@ class BLETests(unittest.TestCase):
         self.assertEqual(bytes(battery[1][0][0]), b'\x19\x2a')
         self.assertEqual(battery[1][0][1], 0x02)
 
-    def test_display_connection_status_excludes_invalid_or_disconnecting_clients(self):
-        self.assertFalse(self.scales.connected)
-        self.scales.set_weight(100)
-        self.radio.connect(7)
-        self.assertTrue(self.scales.connected)
-        self.scales._disconnecting.add(7)
-        self.assertFalse(self.scales.connected)
-        self.scales._disconnecting.clear()
-        self.scales.invalidate_weight()
-        self.assertFalse(self.scales.connected)
-        self.scales.close(deactivate=False)
-        self.assertFalse(self.scales.connected)
-
     def test_default_name_and_advertising_contract(self):
         signature = inspect.signature(self.env.ble_scales.BLEScales)
         self.assertEqual(signature.parameters['name'].default, 'mpy-coffee')

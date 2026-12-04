@@ -2,7 +2,6 @@
 from micropython import const
 from scale_protocol import weight_is_finite, weight_is_supported
 from battery import BatteryEstimator, DEFAULT_CURVE_MV
-from oled_status import StabilityTracker, draw_startup_logo, draw_status_rows
 
 ### constants ###
 
@@ -12,11 +11,9 @@ _RESET_BUTTON_PIN = const(15) # short press to tare scale
 _SLEEP_BUTTON_PIN = const(27) # press 1s to deepsleep, short press to wake
 _I2C_SCL = const(22)
 _I2C_SDA = const(23)
-_DISPLAY_DRIVER = 'sh1107' # GME64128-11, mounted landscape
-_DISPLAY_WIDTH = const(128)
-_DISPLAY_HEIGHT = const(64)
-_DISPLAY_ADDR = const(0x3C)
-_DISPLAY_ROTATION = const(0) # SH1107: set to 180 for the opposite mounting direction
+_SSD1306_WIDTH = const(128)
+_SSD1306_HEIGHT = const(32)
+_SSD1306_ADDR = const(0x3C)
 _HX711_DOUT = const(14)
 _HX711_SCK  = const(13)
 _CALIBRATION_FACTOR = 1957.728 # 100 g reference, calibrated 2026-12-02
@@ -26,16 +23,11 @@ _HX711_LATE_READ_MS = const(250)
 _HX711_RETRY_MS = const(2000)
 _DISPLAY_INTERVAL_MS = const(100)
 _DISPLAY_RETRY_MS = const(5000)
-_LOGO_HOLD_MS = const(2000)
 _BATTERY_INTERVAL_MS = const(30000)
-_BATTERY_STALE_MS = const(120000)
 _BATTERY_CALIBRATION = () # optional measured (raw ADC, cell millivolts) pairs
 _BATTERY_CURVE_MV = DEFAULT_CURVE_MV # Samsung ICR18650-26J: provisional voltage-only estimate
 _BLE_RETRY_MS = const(5000)
 _DEBUG = False
-stability = None
-_logo_started_ms = None
-_last_battery_success = None
 
 ### pin/module setup ###
 
@@ -45,7 +37,7 @@ def initialize_hardware():
     Buttons are registered before bounded load-cell initialization so a sleep
     request can cancel an unavailable ADC. An unavailable display is optional.
     """
-    global machine, esp32, time, DisplayI2C
+    global machine, esp32, time, SSD1306_I2C
     global BLE, BLEScales
     global BATTERY, DOT, GRAM, LOGO, show_digit, show_sprite
     global i2c, screen, ble, scales, kf, vsense_switch, vsense, hx
@@ -57,7 +49,6 @@ def initialize_hardware():
     global _shutting_down, _display_ready, _last_display_attempt, _last_display_update
     global _battery_valid, _last_battery_attempt
     global _weight_in_range, _last_ble_attempt, _last_weight_publish
-    global stability, _logo_started_ms, _last_battery_success
 
     import micropython
     import esp32
@@ -70,20 +61,12 @@ def initialize_hardware():
     from debounce import DebouncedSwitch
     from filtering import KalmanFilter
     from hx711 import HX711, HX711Cancelled
-    if _DISPLAY_DRIVER == 'sh1107':
-        from sh1107 import SH1107_I2C as DisplayI2C
-    elif _DISPLAY_DRIVER == 'ssd1306':
-        from ssd1306 import SSD1306_I2C as DisplayI2C
-    else:
-        raise ValueError('Unsupported display driver')
+    from ssd1306 import SSD1306_I2C
 
     if machine.reset_cause() == machine.DEEPSLEEP_RESET:
         if _DEBUG: print('woke up from deepsleep')
 
     micropython.alloc_emergency_exception_buf(100)
-    stability = StabilityTracker(time.ticks_diff)
-    _logo_started_ms = None
-    _last_battery_success = None
     _tare_requested = False
     _sleep_requested = False
     _sensor_ready = False
@@ -195,7 +178,7 @@ def power_down_display():
         screen.poweroff()
     elif i2c is not None:
         # The constructor can fail after enabling the OLED but before returning it.
-        i2c.writeto(_DISPLAY_ADDR, b'\x80\xae')
+        i2c.writeto(_SSD1306_ADDR, b'\x80\xae')
 
 
 def disable_battery_sense():
@@ -212,8 +195,6 @@ def load_cell_failed(error):
     _weight_valid = False
     _weight_in_range = False
     _last_sensor_attempt = time.ticks_ms()
-    if stability is not None:
-        stability.reset()
     print('Load cell unavailable:', error)
 
 
@@ -225,8 +206,6 @@ def initialize_load_cell():
         return False
     _sensor_ready = False
     _weight_valid = False
-    if stability is not None:
-        stability.reset()
     hx = None
     try:
         hx = HX711(dout=_HX711_DOUT, pd_sck=_HX711_SCK, gain=64,
@@ -276,8 +255,6 @@ def process_requests():
     if _tare_requested:
         # Clear before IO so another request arriving during the operation survives.
         _tare_requested = False
-        if stability is not None:
-            stability.reset()
         if not _sensor_ready and not initialize_load_cell():
             return False
         if _sleep_requested:
@@ -323,33 +300,22 @@ def update_weight():
     _weight_valid = True
     _weight_in_range = (weight_is_supported(weight) and
                         weight_is_supported(round(filtered_weight / 0.05) * 0.05))
-    if stability is not None:
-        if _weight_in_range:
-            stability.update(weight, time.ticks_ms())
-        else:
-            stability.reset()
     return True
 
 
 def initialize_display():
     global i2c, screen, _display_ready, _last_display_attempt, _last_display_update
-    global _logo_started_ms
     if _shutting_down or _sleep_requested:
         return False
     _display_ready = False
     screen = None
     try:
         i2c = machine.I2C(-1, scl=machine.Pin(_I2C_SCL), sda=machine.Pin(_I2C_SDA))
-        if _DISPLAY_DRIVER == 'sh1107':
-            screen = DisplayI2C(width=_DISPLAY_WIDTH, height=_DISPLAY_HEIGHT,
-                                i2c=i2c, addr=_DISPLAY_ADDR, rotate=_DISPLAY_ROTATION)
-        else:
-            screen = DisplayI2C(width=_DISPLAY_WIDTH, height=_DISPLAY_HEIGHT,
-                                i2c=i2c, addr=_DISPLAY_ADDR)
+        screen = SSD1306_I2C(width=_SSD1306_WIDTH, height=_SSD1306_HEIGHT,
+                            i2c=i2c, addr=_SSD1306_ADDR)
         screen.fill(0)
-        draw_startup_logo(screen, _DISPLAY_WIDTH, _DISPLAY_HEIGHT)
+        show_sprite(screen, LOGO, 51, 1)
         screen.show()
-        _logo_started_ms = time.ticks_ms()
         _display_ready = True
         _last_display_update = None
         return True
@@ -361,7 +327,7 @@ def initialize_display():
 
 
 def update_display():
-    global _display_ready, _last_display_attempt, _last_display_update, _logo_started_ms
+    global _display_ready, _last_display_attempt, _last_display_update
     if _shutting_down or _sleep_requested:
         return False
     now = time.ticks_ms()
@@ -372,10 +338,6 @@ def update_display():
         if not initialize_display():
             return False
         now = time.ticks_ms()
-    if _logo_started_ms is not None:
-        if time.ticks_diff(now, _logo_started_ms) < _LOGO_HOLD_MS:
-            return False
-        _logo_started_ms = None
     if (_last_display_update is not None and
             time.ticks_diff(now, _last_display_update) < _DISPLAY_INTERVAL_MS):
         return False
@@ -406,7 +368,7 @@ def initialize_battery():
 
 
 def update_battery():
-    global bat_percent, _battery_valid, _last_battery_attempt, _last_battery_success
+    global bat_percent, _battery_valid, _last_battery_attempt
     if _shutting_down or _sleep_requested:
         return False
     now = time.ticks_ms()
@@ -435,7 +397,6 @@ def update_battery():
             return False
         bat_percent = battery_estimator.update(samples)
         _battery_valid = True
-        _last_battery_success = time.ticks_ms()
         if _DEBUG: print('bat_percent={}'.format(bat_percent))
         return True
     except (OSError, ValueError) as error:
@@ -530,26 +491,12 @@ def update_ble(fresh_weight=False):
 def display_weight():
     """Render one frame; the main loop controls refresh and hardware ownership."""
     screen.fill(0)
-    if _DISPLAY_HEIGHT >= 64:
-        now = time.ticks_ms()
-        battery_fresh = (_battery_valid and _last_battery_success is not None
-                         and 0 <= time.ticks_diff(now, _last_battery_success) < _BATTERY_STALE_MS)
-        label = 'BLE --'
-        if scales is not None and not scales.needs_restart:
-            label = 'BLE OK' if scales.connected else ('BLE...' if scales.weight_available else 'BLE --')
-        steady = None
-        if _weight_valid and _weight_in_range and stability is not None:
-            steady = stability.is_stable(now)
-        draw_status_rows(screen, label, bat_percent if battery_fresh else None,
-                         battery_estimator.filtered_mv if battery_fresh else None, steady)
-    top = (_DISPLAY_HEIGHT - 32) // 2
-    text_y = (_DISPLAY_HEIGHT - 8) // 2
     if not _weight_valid:
-        screen.text('SENSOR ERROR', 0, text_y)
+        screen.text('SENSOR ERROR', 0, 12)
         screen.show()
         return
     if not _weight_in_range:
-        screen.text('OUT OF RANGE', 0, text_y)
+        screen.text('OUT OF RANGE', 0, 12)
         screen.show()
         return
     rounded_weight = round(filtered_weight / 0.05) * 0.05
@@ -562,7 +509,7 @@ def display_weight():
     if glyph_width > 118:
         # The 32-bit range can exceed the large font's width. Keep every digit
         # and the sign visible; even the protocol endpoints fit in this font.
-        screen.text('{:.2f} g'.format(rounded_weight), 0, text_y)
+        screen.text('{:.2f} g'.format(rounded_weight), 0, 12)
     else:
         position = 118
         for char in reversed(string):
@@ -570,13 +517,13 @@ def display_weight():
                 char = 'MINUS'
             if char == '.':
                 position -= 7
-                show_sprite(screen, DOT, position, top + 27)
+                show_sprite(screen, DOT, position, 27)
             else:
                 position -= 22
-                show_digit(screen, char, position, top + 1)
-        show_sprite(screen, GRAM, 117, top + 16)
-    if _DISPLAY_HEIGHT < 64 and _battery_valid and bat_percent <= 20:
-        show_sprite(screen, BATTERY, 117, top + 1)
+                show_digit(screen, char, position, 1)
+        show_sprite(screen, GRAM, 117, 16)
+    if _battery_valid and bat_percent <= 20:
+        show_sprite(screen, BATTERY, 117, 1)
     screen.show()
 
 
