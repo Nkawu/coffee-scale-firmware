@@ -1,5 +1,8 @@
 # DIY Smart Coffee and Espresso Scale
 
+> [!IMPORTANT]
+> This MicroPython repository has been retired. The current firmware and setup guides are available in [Nkawu/coffee-scale-firmware-cpp](https://github.com/Nkawu/coffee-scale-firmware-cpp) and its [Wiki](https://github.com/Nkawu/coffee-scale-firmware-cpp/wiki).
+
 This is a modified version of the amazing project by **Valentin Bersier**, original repo at https://github.com/beeb/coffee-scale-app. This repo only contains the firmware for the **ESP32 microcontroller**, go to the original repo for the rest of the software.
 
 ## Documentation
